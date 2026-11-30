@@ -1,0 +1,12 @@
+# Source review — 1.1.0
+
+- Replaced the active asset ICO with the exact supplied icon; removed redundant root copy; regenerated the PNG fallback; included both assets in PyInstaller; set Windows AppUserModelID before creating the window.
+- Validated actual HTTP(S) hosts rather than accepting arbitrary URLs containing Bilibili text; retained multipart query parameters when normalizing URLs.
+- Removed the silent 100-item playlist limit; preserved result order and stopped falling back to an unrestricted scan of the output directory. Empty media results now fail rather than report success.
+- Moved anonymous cookie cache and FFmpeg install to a per-user writable directory. FFmpeg extraction copies only expected binaries from the archive; added timeouts and staging.
+- Fixed subtitle API dictionary parsing (timestamps already in seconds), multipart CID lookup, timestamp rounding and numbered translation alignment. Failed translations no longer silently substitute untranslated text; API failures fall back to Whisper; CUDA failure falls back to CPU. Restored PyAV compatibility patch after use.
+- Soft-subtitle mux now uses explicit stream mapping, a temporary output and a separate output file. WebM input uses an MKV output to support text subtitles.
+- Captured job options on the Tk main thread, handled worker exceptions, filtered stale probe results, prevented concurrent install/download actions, clarified unsupported subtitle options, reset controls and progress, and added confirmation before closing an active job.
+- Added Windows build script, updated README, and added offline regression tests.
+
+Validation: 10 local regression tests passed (including real FFmpeg MP4 muxing); Python syntax compilation passed. The yt-dlp dependency was absent in the review environment, so pure downloader helpers were tested with a stub rather than the real library. CustomTkinter, faster-whisper, PyInstaller and deep-translator were also absent. No live download, translation, model execution, GUI or Windows build was verified. The original dependency pins are unchanged.

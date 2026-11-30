@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="330" viewBox="0 0 1280 330" role="img" aria-labelledby="title desc">
+  <title id="title">BiliDL</title>
+  <desc id="desc">Bilibili video, playlist, audio, and subtitle downloader for Windows</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#11151d"/><stop offset="1" stop-color="#211523"/></linearGradient>
+    <linearGradient id="pink" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ff2680"/><stop offset="1" stop-color="#ec397b"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#fb7299" stop-opacity=".30"/><stop offset="1" stop-color="#fb7299" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="1280" height="330" rx="28" fill="url(#bg)"/>
+  <circle cx="1100" cy="10" r="300" fill="url(#glow)"/>
+  <circle cx="1230" cy="305" r="180" fill="url(#glow)" opacity=".45"/>
+  <g transform="translate(58 54)">
+    <rect width="220" height="220" rx="58" fill="url(#pink)"/>
+    <path d="M83 78 63 52M137 78l21-26" fill="none" stroke="#fff" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="58" cy="46" r="8" fill="#fff"/><circle cx="164" cy="46" r="8" fill="#fff"/>
+    <rect x="33" y="77" width="154" height="106" rx="36" fill="#fff"/>
+    <rect x="45" y="88" width="130" height="84" rx="27" fill="#f51b71"/>
+    <circle cx="83" cy="123" r="6" fill="#fff"/><circle cx="137" cy="123" r="6" fill="#fff"/>
+    <path d="M91 143q19 22 38 0" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+  </g>
+  <text x="330" y="138" fill="#ffffff" font-family="Segoe UI,Arial,sans-serif" font-size="72" font-weight="700">BiliDL</text>
+  <text x="334" y="190" fill="#f1dce4" font-family="Segoe UI,Arial,sans-serif" font-size="25">Bilibili videos, playlists, audio &amp; English subtitles</text>
+  <g transform="translate(334 226)">
+    <rect width="166" height="40" rx="20" fill="#ffffff" fill-opacity=".09" stroke="#ffffff" stroke-opacity=".16"/>
+    <text x="83" y="26" text-anchor="middle" fill="#ffd8e5" font-family="Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="1.2">WINDOWS DESKTOP</text>
+    <rect x="180" width="143" height="40" rx="20" fill="#fb7299" fill-opacity=".18" stroke="#fb7299" stroke-opacity=".5"/>
+    <text x="251" y="26" text-anchor="middle" fill="#ffb4ca" font-family="Segoe UI,Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="1.2">SOURCE AVAILABLE</text>
+  </g>
+</svg>

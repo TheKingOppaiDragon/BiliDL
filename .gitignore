@@ -1,0 +1,26 @@
+.venv/
+__pycache__/
+*.pyc
+dist/
+build/
+*.spec.bak
+ffmpeg/
+ffmpeg.zip
+Downloads/
+
+cookies.txt
+
+# Downloaded media and generated playlists
+*.mp4
+*.mkv
+*.webm
+*.mov
+*.mp3
+*.m4a
+*.part
+*.m3u
+*.m3u8
+*.en.srt
+*.en.ass
+*_subs.*
+__pycache__/
