@@ -26,14 +26,14 @@
 
 ### Build the Windows app
 
-Install 64-bit Python 3.12 or newer, then run `build.bat`. The finished app is created at `dist\\BiliDL.exe`.
+Install 64-bit Python 3.12 or newer, then run `build.bat`. The finished app is created at `dist\BiliDL.exe`.
 
 To run from source instead:
 
 ```bat
 py -3.12 -m venv .venv
-.venv\\Scripts\\python.exe -m pip install -r requirements.txt
-.venv\\Scripts\\python.exe app.py
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe app.py
 ```
 
 ### Download a video or playlist
@@ -54,7 +54,7 @@ For an individual video, enable **Translate Chinese subtitles → English**. If 
 - FFmpeg is recommended for maximum available video quality, audio/video merging, and MP3 extraction. The app can install its Windows essentials build from gyan.dev.
 - BiliDL’s browser playlist uses Bilibili’s external player. The video owner’s restrictions, region availability, and Bilibili account requirements still apply; playback quality cannot be unlocked by the app.
 - Playlist subtitles are not supported. Subtitle translation sends subtitle text to Google Translate. Whisper transcription runs locally; its model is downloaded on first use.
-- BiliDL stores its anonymous Bilibili session cookies and app settings under `%LOCALAPPDATA%\\BiliDL`.
+- BiliDL stores its anonymous Bilibili session cookies and app settings under `%LOCALAPPDATA%\BiliDL`.
 - Only download content you are authorized to save. BiliDL is not affiliated with Bilibili.
 
 ## Development
@@ -62,7 +62,7 @@ For an individual video, enable **Translate Chinese subtitles → English**. If 
 Install dependencies with `python -m pip install -r requirements.txt`. Run the local regression suite with:
 
 ```bat
-.venv\\Scripts\\python.exe -m unittest discover -s tests -v
+.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
 ## License
