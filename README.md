@@ -1,8 +1,4 @@
 <p align="center">
-  <img src="assets/icon.png" alt="BiliDL project icon" width="128">
-</p>
-
-<p align="center">
   <img src="assets/readme-banner.svg" alt="BiliDL — Bilibili downloader for Windows" width="100%">
 </p>
 
@@ -76,4 +72,5 @@ No license file is included yet. All rights remain with the author; please ask b
 ## Support
 
 Found a bug or have an idea? [Open an issue](https://github.com/TheKingOppaiDragon/BiliDL/issues).
+
 
