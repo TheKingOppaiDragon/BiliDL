@@ -545,7 +545,8 @@ class App(ctk.CTk):
 
         def work():
             try:
-                info = downloader.probe(url)
+                info = downloader.probe(
+                    url, log_cb=lambda msg: self.q.put(("log", msg)))
                 dur = f"{int(info.duration // 60)}:{int(info.duration % 60):02d}"
                 txt = f"{info.title}\n{info.uploader} • {dur}"
                 if info.is_playlist and info.playlist_count:
@@ -655,7 +656,8 @@ class App(ctk.CTk):
                 self.q.put(("progress", None))
 
         result = downloader.download(
-            url, mode, job.output_dir, progress, cancel_event=self._cancel_event)
+            url, mode, job.output_dir, progress, cancel_event=self._cancel_event,
+            log_cb=lambda msg: self.q.put(("log", msg)))
 
         if result.cancelled or self._cancel_event.is_set():
             self.q.put(("done", (False, "Cancelled — partial files may remain")))

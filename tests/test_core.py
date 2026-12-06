@@ -54,6 +54,58 @@ class CoreTests(unittest.TestCase):
             path = Path(td, 'track.mp3'); path.touch()
             self.assertEqual(d._collect_media({'filepath': str(path.with_suffix('.m4a'))}, td, 'audio')[0]['path'], str(path))
 
+    def test_ffmpeg_exit_code_decoding(self):
+        # 3436169992 == 0xCCCFCB08 == AVERROR_HTTP_FORBIDDEN
+        self.assertEqual(d._http_status_from_ffmpeg_code(3436169992), 403)
+        self.assertEqual(d._http_status_from_ffmpeg_code(-858797304), 403)
+        self.assertIsNone(d._http_status_from_ffmpeg_code(1))
+        self.assertIsNone(d._http_status_from_ffmpeg_code(0xC0000005))
+        message = d._friendly_error('ERROR: ffmpeg exited with code 3436169992')
+        self.assertIn('HTTP 403', message)
+        self.assertIn('exit code 7', d._friendly_error('ERROR: ffmpeg exited with code 7'))
+        self.assertEqual(d._friendly_error('plain error'), 'plain error')
+
+    def test_download_retries_native_after_ffmpeg_failure(self):
+        with tempfile.TemporaryDirectory() as td:
+            media = Path(td, 'v.mp4'); media.touch()
+            attempts = []
+
+            def fake_extract(opts, url, ffmpeg_loc, cancel_event):
+                attempts.append('external_downloader' in opts)
+                if len(attempts) == 1:
+                    raise RuntimeError('ERROR: ffmpeg exited with code 3436169992')
+                return {'filepath': str(media)}
+
+            logs = []
+            with patch.object(d, 'ffmpeg_dir_for_ytdlp', return_value='ffmpeg'), \
+                 patch.object(d, '_ensure_cookies', return_value=None), \
+                 patch.object(d, '_extract', side_effect=fake_extract):
+                result = d.download('https://www.bilibili.com/video/BV1234567890',
+                                    'video', td, lambda *a: None,
+                                    log_cb=logs.append)
+            self.assertEqual(attempts, [True, False])
+            self.assertEqual(result.files, [str(media)])
+            self.assertIsNone(result.error)
+            self.assertTrue(any('built-in downloader' in line for line in logs))
+
+    def test_ytdlp_log_adapter_filters_progress(self):
+        lines = []
+        log = d._YtdlpLogAdapter(lines.append)
+        log.debug('[download]  42.0% of   10MiB at 1MiB/s ETA 00:01')
+        log.debug('[download] Destination: video.mp4')
+        log.debug('[debug] verbose noise')
+        log.warning('Falling back to generic extractor')
+        log.error('ERROR: boom')
+        self.assertEqual(lines, ['[download] Destination: video.mp4',
+                                 '[warn] Falling back to generic extractor',
+                                 'ERROR: boom'])
+
+    def test_ydl_opts_wires_logger(self):
+        with patch.object(d, '_ensure_cookies', return_value=None):
+            opts = d._ydl_opts('video', '.', lambda *a: None, None,
+                               log_cb=lambda msg: None)
+        self.assertIsInstance(opts['logger'], d._YtdlpLogAdapter)
+
     def test_subtitle_json(self):
         data = {'body': [{'from': 1.25, 'to': 2.5, 'content': '你好'}, {'from': 3, 'to': 2, 'content': 'bad'}]}
         with patch.object(s._OPENER, 'open', return_value=io.BytesIO(json.dumps(data).encode())):

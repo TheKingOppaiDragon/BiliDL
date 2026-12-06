@@ -1,3 +1,13 @@
+# Unreleased
+
+- Decode ffmpeg exit codes into plain-language errors: AVERROR HTTP values (e.g. `3436169992` = HTTP 403) now explain that Bilibili refused the media request and suggest a retry, cookie refresh or different network; common Windows crash codes are named too.
+- Forward yt-dlp warnings and errors into the in-app log (progress ticks filtered); warnings are no longer lost in the windowed build where stderr does not exist.
+- When the ffmpeg downloader fails, retry once with yt-dlp's built-in downloader and show its error if the retry also fails.
+- Log cookie-refresh failures and missing `buvid3`; an empty cookie response no longer overwrites a previously saved session file.
+- Stop now also cancels downloads running through the external ffmpeg downloader (previously only yt-dlp's own child processes were killed).
+
+Validation: 14 offline regression tests passed (1 skipped without FFmpeg on PATH); live ffmpeg cancellation verified manually. No live Bilibili download was performed for this change.
+
 # Source review — 1.1.0
 
 - Replaced the active asset ICO with the exact supplied icon; removed redundant root copy; regenerated the PNG fallback; included both assets in PyInstaller; set Windows AppUserModelID before creating the window.

@@ -11,7 +11,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qs
 import threading
 import http.cookiejar
 import subprocess
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -63,6 +63,7 @@ def _cancelable_ytdlp_processes(cancel_event):
         return
     from yt_dlp.utils import Popen
     original_run = Popen.__dict__["run"]
+    original_wait = Popen.wait
 
     def run(cls, *args, timeout=None, input=None, **kwargs):
         if cancel_event.is_set():
@@ -97,13 +98,110 @@ def _cancelable_ytdlp_processes(cancel_event):
                         raise subprocess.TimeoutExpired(proc.args, timeout)
 
     Popen.run = classmethod(run)
+
+    # FFmpegFD builds its process via the Popen constructor and blocks in
+    # wait(), so patching run() alone can't stop external-downloader jobs.
+    def wait(self, timeout=None):
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while True:
+            if cancel_event.is_set():
+                with suppress(Exception):
+                    self.kill()  # timeout=0: does not call wait() again
+                raise DownloadCancelled()
+            step = 0.2
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(self.args, timeout)
+                step = min(step, remaining)
+            try:
+                return original_wait(self, timeout=step)
+            except subprocess.TimeoutExpired:
+                continue
+
+    Popen.wait = wait
     try:
         yield
     finally:
         Popen.run = original_run
+        Popen.wait = original_wait
 
 
 ProgressCb = Callable[[str, float, Optional[str]], None]  # (status, percent 0-100, speed)
+LogCb = Callable[[str], None]
+
+# Per-tick progress lines from yt-dlp's multiline printer would flood the log.
+_PROGRESS_LINE_RE = re.compile(r"^\[(download|hlsnative|dashsegments)\]\s+[\d.]+%")
+_FFMPEG_EXIT_RE = re.compile(r"ffmpeg(?:\.exe)? exited with code\s+(-?\d+)")
+
+
+class _YtdlpLogAdapter:
+    """Forward yt-dlp messages to the app log, skipping progress ticks."""
+
+    def __init__(self, log_cb: LogCb):
+        self._log = log_cb
+
+    def debug(self, msg):
+        text = str(msg)
+        if text.startswith("[debug] ") or _PROGRESS_LINE_RE.match(text):
+            return
+        self._log(text)
+
+    def info(self, msg):
+        self._log(str(msg))
+
+    def warning(self, msg):
+        self._log(f"[warn] {msg}")
+
+    def error(self, msg):
+        self._log(str(msg))
+
+
+# ffmpeg encodes HTTP failures as Windows exit codes: 0xCCCFCB08 is
+# AVERROR_HTTP_FORBIDDEN (FFERRTAG(0xF8, '4', '0', '3')).
+_FFMPEG_HTTP_HINTS = {
+    403: "the server refused the download (forbidden). The video may be "
+         "region-locked or need a Bilibili account, the session cookies may "
+         "have expired, or Bilibili blocked your network/VPN.",
+    404: "the media file was not found. The video may be deleted, "
+         "region-locked, or only partially available.",
+    412: "Bilibili's anti-bot check rejected the request.",
+    429: "Bilibili is rate-limiting your network; wait a few minutes and retry.",
+    567: "Bilibili's CDN/WAF blocked the request.",
+}
+
+
+def _http_status_from_ffmpeg_code(code: int) -> Optional[int]:
+    tag = code & 0xFFFFFFFF
+    if tag & 0x80000000:
+        # AVERROR values reach us as the unsigned two's-complement form.
+        tag = (0x100000000 - tag) & 0xFFFFFFFF
+    if tag & 0xFF != 0xF8:
+        return None
+    digits = [(tag >> shift) & 0xFF for shift in (8, 16, 24)]
+    if any(not 0x30 <= d <= 0x39 for d in digits):
+        return None
+    status = ((digits[0] - 0x30) * 100 + (digits[1] - 0x30) * 10
+              + (digits[2] - 0x30))
+    return status if 100 <= status <= 599 else None
+
+
+def _friendly_error(message: str) -> str:
+    match = _FFMPEG_EXIT_RE.search(message)
+    if not match:
+        return message
+    code = int(match.group(1))
+    status = _http_status_from_ffmpeg_code(code)
+    if status:
+        hint = _FFMPEG_HTTP_HINTS.get(status, "the server rejected the download.")
+        return f"ffmpeg download failed: HTTP {status} from Bilibili's media server — {hint}"
+    code &= 0xFFFFFFFF
+    if code == 0xC0000005:
+        return "ffmpeg crashed (access violation, code 0xC0000005). Reinstall ffmpeg and retry."
+    if code == 0xC000013A:
+        return "ffmpeg was interrupted (code 0xC000013A)."
+    return f"ffmpeg failed with exit code {code} while downloading or merging."
+
 
 # Bilibili's anti-bot returns HTML/412 to bare requests. Visiting the
 # homepage sets buvid3/b_nut cookies that yt-dlp needs too.
@@ -113,17 +211,18 @@ _COOKIE_LOCK = threading.Lock()
 _COOKIE_TTL = 12 * 3600  # refresh every 12h
 
 
-def _ensure_cookies() -> Optional[str]:
+def _ensure_cookies(log_cb: Optional[LogCb] = None) -> Optional[str]:
     with _COOKIE_LOCK:
-        return _refresh_cookies()
+        return _refresh_cookies(log_cb)
 
-def _refresh_cookies() -> Optional[str]:
+def _refresh_cookies(log_cb: Optional[LogCb] = None) -> Optional[str]:
     """Return a Netscape cookie file with fresh bilibili.com cookies."""
+    warn = log_cb or (lambda _msg: None)
+    if os.path.exists(_COOKIE_FILE) and (
+        time.time() - os.path.getmtime(_COOKIE_FILE) < _COOKIE_TTL
+    ):
+        return _COOKIE_FILE
     try:
-        if os.path.exists(_COOKIE_FILE) and (
-            time.time() - os.path.getmtime(_COOKIE_FILE) < _COOKIE_TTL
-        ):
-            return _COOKIE_FILE
         os.makedirs(_app_dir, exist_ok=True)
         cj = http.cookiejar.MozillaCookieJar(_COOKIE_FILE)
         opener = urllib.request.build_opener(
@@ -140,9 +239,19 @@ def _refresh_cookies() -> Optional[str]:
             timeout=20,
         ):
             pass
+        names = {cookie.name for cookie in cj}
+        if not names:
+            # Never replace a previous session file with an empty jar.
+            warn("[warn] Bilibili returned no session cookies; reusing the "
+                 "previous session if present.")
+            return _COOKIE_FILE if os.path.exists(_COOKIE_FILE) else None
+        if "buvid3" not in names:
+            warn("[warn] Bilibili did not issue a buvid3 session cookie; "
+                 "downloads may be rejected.")
         cj.save(ignore_discard=True)
         return _COOKIE_FILE
-    except Exception:
+    except Exception as exc:
+        warn(f"[warn] Could not refresh Bilibili session cookies: {exc}")
         return _COOKIE_FILE if os.path.exists(_COOKIE_FILE) else None
 
 
@@ -190,6 +299,7 @@ def _ydl_opts(
     progress_cb: ProgressCb,
     ffmpeg_loc: Optional[str],
     cancel_event=None,
+    log_cb: Optional[LogCb] = None,
 ) -> dict:
     is_audio = mode == "audio"
     is_playlist = mode == "playlist"
@@ -218,7 +328,8 @@ def _ydl_opts(
         "merge_output_format": "mp4" if not is_audio else None,
         # NOTE: do not set Referer here — the extractor sets the correct
         # per-request Referer (video page URL); a global one breaks CDN auth (HTTP 567)
-        "cookiefile": _ensure_cookies(),
+        "cookiefile": _ensure_cookies(log_cb),
+        "logger": _YtdlpLogAdapter(log_cb) if log_cb else None,
         "retries": 5,
         "fragment_retries": 5,
         "continuedl": True,
@@ -271,16 +382,17 @@ def _progress(cb: ProgressCb, d: dict, cancel_event=None):
         cb("processing", 100.0, detail)
 
 
-def probe(url: str) -> VideoInfo:
+def probe(url: str, log_cb: Optional[LogCb] = None) -> VideoInfo:
     """Fetch metadata for a single video or a playlist (first entry title)."""
     url = normalize_url(url)
     opts = {
         "quiet": True,
         "no_warnings": True,
+        "logger": _YtdlpLogAdapter(log_cb) if log_cb else None,
         "noplaylist": False,
         "extract_flat": "in_playlist",
         "socket_timeout": 30,
-        "cookiefile": _ensure_cookies(),
+        "cookiefile": _ensure_cookies(log_cb),
     }
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=False)
@@ -325,21 +437,33 @@ def download(
     progress_cb: ProgressCb,
     ffmpeg_loc: Optional[str] = None,
     cancel_event=None,
+    log_cb: Optional[LogCb] = None,
 ) -> DownloadResult:
     """Download video/audio/playlist. mode: 'video' | 'audio' | 'playlist'."""
     result = DownloadResult()
-    token = None
     try:
         if mode not in {"video", "audio", "playlist"}:
             raise ValueError("Unknown download mode.")
         url = normalize_url(url)
         ffmpeg_loc = ffmpeg_loc or ffmpeg_dir_for_ytdlp()
-        opts = _ydl_opts(mode, out_dir, progress_cb, ffmpeg_loc, cancel_event)
-        if ffmpeg_loc:
-            token = FFmpegPostProcessor._ffmpeg_location.set(ffmpeg_loc)
-        with _cancelable_ytdlp_processes(cancel_event):
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(url, download=True)
+        opts = _ydl_opts(mode, out_dir, progress_cb, ffmpeg_loc, cancel_event, log_cb)
+        try:
+            info = _extract(opts, url, ffmpeg_loc, cancel_event)
+        except Exception as exc:
+            # ffmpeg is the preferred downloader because Bilibili's CDN
+            # rejects yt-dlp's HTTP client; still, retry natively so the
+            # user gets yt-dlp's own error/headers when ffmpeg fails.
+            if (cancel_event is not None and cancel_event.is_set()) or \
+                    not opts.get("external_downloader") or \
+                    not _FFMPEG_EXIT_RE.search(str(exc)):
+                raise
+            if log_cb:
+                log_cb(f"[warn] {_friendly_error(str(exc))}")
+                log_cb("[warn] ffmpeg could not download the stream; "
+                       "retrying with yt-dlp's built-in downloader")
+            opts = {k: v for k, v in opts.items()
+                    if k not in ("external_downloader", "external_downloader_args")}
+            info = _extract(opts, url, ffmpeg_loc, cancel_event)
         if cancel_event is not None and cancel_event.is_set():
             raise DownloadCancelled()
         if not isinstance(info, dict):
@@ -355,11 +479,21 @@ def download(
         if cancel_event is not None and cancel_event.is_set():
             result.cancelled = True
         else:
-            result.error = str(exc)
+            result.error = _friendly_error(str(exc))
+    return result
+
+
+def _extract(opts: dict, url: str, ffmpeg_loc: Optional[str], cancel_event):
+    token = None
+    if ffmpeg_loc:
+        token = FFmpegPostProcessor._ffmpeg_location.set(ffmpeg_loc)
+    try:
+        with _cancelable_ytdlp_processes(cancel_event):
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                return ydl.extract_info(url, download=True)
     finally:
         if token is not None:
             FFmpegPostProcessor._ffmpeg_location.reset(token)
-    return result
 
 
 def _collect_media(info: dict, out_dir: str, mode: str) -> list[dict]:
