@@ -26,7 +26,7 @@
 
 ### Build the Windows app
 
-Install 64-bit Python 3.12 or newer, then run `build.bat`. The finished app is created at `dist\BiliDL.exe`.
+Install 64-bit Python 3.12 or newer, then run `build.bat`. The app is created as a portable folder at `dist\BiliDL\` (run `dist\BiliDL\BiliDL.exe`) and packed into `dist\BiliDL-portable.zip` for sharing. Extract the ZIP and run `BiliDL.exe` from inside the extracted folder; the folder build starts in about a second, unlike a single-file build which extracts itself on every launch.
 
 To run from source instead:
 

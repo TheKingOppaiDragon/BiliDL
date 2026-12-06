@@ -66,11 +66,8 @@ class App(ctk.CTk):
         self.output_dir = self._default_output_dir()
 
         self._build_ui()
-        
-        # 2. Forza l'icona subito, ma anche dopo un attimo per sicurezza
+
         self._set_icon()
-        self.after(100, self._set_icon) 
-        self.after(1000, self._set_icon) # terzo tentativo dopo 1 secondo
 
         self._refresh_ffmpeg_status()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -118,10 +115,8 @@ class App(ctk.CTk):
                     ctypes.windll.user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
                 if hicon_big:
                     ctypes.windll.user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
-                    
-            print("[icon] Icona forzata a 32x32 per la barra del titolo.")
-        except Exception as e:
-            print(f"[icon] Errore: {e}")
+        except Exception:
+            pass
     # ------------------------------------------------------------ UI
 
     def _default_output_dir(self) -> str:

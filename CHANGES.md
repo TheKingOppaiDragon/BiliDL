@@ -1,5 +1,7 @@
 # Unreleased
 
+- Switched the Windows build to a portable folder (`dist\BiliDL\BiliDL.exe`) packed as `dist\BiliDL-portable.zip`: startup is no longer dominated by unpacking a 115 MB single-file exe on every launch.
+- Trimmed startup work: the window icon is applied once instead of three times, and the windowed build no longer calls `print` where stdout does not exist.
 - Decode ffmpeg exit codes into plain-language errors: AVERROR HTTP values (e.g. `3436169992` = HTTP 403) now explain that Bilibili refused the media request and suggest a retry, cookie refresh or different network; common Windows crash codes are named too.
 - Forward yt-dlp warnings and errors into the in-app log (progress ticks filtered); warnings are no longer lost in the windowed build where stderr does not exist.
 - When the ffmpeg downloader fails, retry once with yt-dlp's built-in downloader and show its error if the retry also fails.
