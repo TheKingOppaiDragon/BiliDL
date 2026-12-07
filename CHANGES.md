@@ -15,7 +15,7 @@
 - Log cookie-refresh failures and missing `buvid3`; an empty cookie response no longer overwrites a previously saved session file.
 - Stop now also cancels downloads running through the external ffmpeg downloader (previously only yt-dlp's own child processes were killed).
 
-Validation: 14 offline regression tests passed (1 skipped without FFmpeg on PATH); live ffmpeg cancellation verified manually. No live Bilibili download was performed for this change.
+Validation: 22 offline regression tests passed (1 skipped without FFmpeg on PATH); live MyMemory zh->en translation, GUI settings persistence and frozen-exe startup verified manually. No live Bilibili download was performed for this change.
 
 # Source review — 1.1.0
 
