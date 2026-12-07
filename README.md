@@ -51,7 +51,7 @@ For an individual video, enable **Translate Chinese subtitles → English**. If 
 ## Requirements and notes
 
 - Windows 10 or 11 and Python 3.12+ to build from source.
-- FFmpeg is recommended for maximum available video quality, audio/video merging, and MP3 extraction. The app can install its Windows essentials build from gyan.dev.
+- FFmpeg is recommended for maximum available video quality, audio/video merging, and MP3 extraction. The app can install its Windows essentials build from gyan.dev, falling back to the BtbN GitHub mirror if the download fails.
 - BiliDL’s browser playlist uses Bilibili’s external player. The video owner’s restrictions, region availability, and Bilibili account requirements still apply; playback quality cannot be unlocked by the app.
 - Playlist subtitles are not supported. Subtitle translation sends subtitle text to Google Translate. Whisper transcription runs locally; its model is downloaded on first use.
 - BiliDL stores its anonymous Bilibili session cookies and app settings under `%LOCALAPPDATA%\BiliDL`.

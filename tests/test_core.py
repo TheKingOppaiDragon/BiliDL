@@ -88,6 +88,56 @@ class CoreTests(unittest.TestCase):
             self.assertIsNone(result.error)
             self.assertTrue(any('built-in downloader' in line for line in logs))
 
+    def test_looks_forbidden_and_native_http_error(self):
+        self.assertTrue(d._looks_forbidden('ERROR: ffmpeg exited with code 3436169992'))
+        self.assertTrue(d._looks_forbidden('ERROR: HTTP Error 403: Forbidden'))
+        self.assertFalse(d._looks_forbidden('ERROR: ffmpeg exited with code 1'))
+        message = d._friendly_error('ERROR: unable to download video data: HTTP Error 403: Forbidden')
+        self.assertIn('HTTP 403', message)
+        self.assertIn('refused', message)
+
+    def test_download_refreshes_session_on_403(self):
+        with tempfile.TemporaryDirectory() as td:
+            media = Path(td, 'v.mp4'); media.touch()
+            attempts = []
+
+            def fake_extract(opts, url, ffmpeg_loc, cancel_event):
+                attempts.append('external_downloader' in opts)
+                if len(attempts) == 1:
+                    raise RuntimeError('ERROR: ffmpeg exited with code 3436169992')
+                if len(attempts) == 2:
+                    raise RuntimeError('ERROR: unable to download video data: HTTP Error 403: Forbidden')
+                return {'filepath': str(media)}
+
+            logs = []
+            with patch.object(d, 'ffmpeg_dir_for_ytdlp', return_value='ffmpeg'), \
+                 patch.object(d, '_ensure_cookies', return_value=None) as cookies, \
+                 patch.object(d, '_extract', side_effect=fake_extract):
+                result = d.download('https://www.bilibili.com/video/BV1234567890',
+                                    'video', td, lambda *a: None,
+                                    log_cb=logs.append)
+            self.assertEqual(attempts, [True, False, True])
+            self.assertEqual(result.files, [str(media)])
+            self.assertTrue(any(c.kwargs.get('force') for c in cookies.call_args_list))
+
+    def test_ffmpeg_download_uses_fallback_mirror(self):
+        with tempfile.TemporaryDirectory() as td:
+            calls = []
+
+            def fake_download(url, archive, progress_cb=None):
+                calls.append(url)
+                if len(calls) <= 2:
+                    raise OSError('[WinError 10054] An existing connection was forcibly closed')
+                with zipfile.ZipFile(archive, 'w') as z:
+                    z.writestr('ffmpeg-master-latest-win64-gpl/bin/ffmpeg.exe', b'ffmpeg')
+                    z.writestr('ffmpeg-master-latest-win64-gpl/bin/ffprobe.exe', b'ffprobe')
+
+            with patch.object(f, '_install_dir', return_value=Path(td)), \
+                 patch.object(f, '_download_archive', side_effect=fake_download):
+                exe = f.download_ffmpeg()
+            self.assertEqual(calls, [f.FFMPEG_URLS[0], f.FFMPEG_URLS[0], f.FFMPEG_URLS[1]])
+            self.assertTrue(Path(exe).is_file())
+
     def test_ytdlp_log_adapter_filters_progress(self):
         lines = []
         log = d._YtdlpLogAdapter(lines.append)

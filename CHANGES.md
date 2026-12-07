@@ -1,5 +1,7 @@
 # Unreleased
 
+- FFmpeg install now retries and falls back to the BtbN GitHub mirror when gyan.dev drops the connection (WinError 10054).
+- When Bilibili's media CDN answers HTTP 403 from both downloaders, BiliDL refreshes the anonymous session cookies and retries once; native "HTTP Error 403" messages get the same plain-language explanation as ffmpeg's.
 - Switched the Windows build to a portable folder (`dist\BiliDL\BiliDL.exe`) packed as `dist\BiliDL-portable.zip`: startup is no longer dominated by unpacking a 115 MB single-file exe on every launch.
 - Trimmed startup work: the window icon is applied once instead of three times, and the windowed build no longer calls `print` where stdout does not exist.
 - Decode ffmpeg exit codes into plain-language errors: AVERROR HTTP values (e.g. `3436169992` = HTTP 403) now explain that Bilibili refused the media request and suggest a retry, cookie refresh or different network; common Windows crash codes are named too.

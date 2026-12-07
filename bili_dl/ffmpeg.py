@@ -10,6 +10,12 @@ import zipfile
 from pathlib import Path
 
 FFMPEG_URL = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+# gyan.dev occasionally resets connections (WinError 10054); BtbN mirrors the
+# same binaries on GitHub releases.
+FFMPEG_URLS = (
+    FFMPEG_URL,
+    "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip",
+)
 
 
 def _base_dir() -> Path:
@@ -49,26 +55,40 @@ def _extract_binaries(archive: Path, destination: Path) -> None:
                 shutil.copyfileobj(src, dst)
 
 
+def _download_archive(url: str, archive: Path, progress_cb=None) -> None:
+    req = urllib.request.Request(url, headers={"User-Agent": "BiliDL/1.1"})
+    with urllib.request.urlopen(req, timeout=30) as resp, archive.open("wb") as f:
+        total = int(resp.headers.get("Content-Length") or 0)
+        done = 0
+        while chunk := resp.read(1 << 20):
+            f.write(chunk)
+            done += len(chunk)
+            if progress_cb:
+                progress_cb(done, total)
+        if total and done != total:
+            raise RuntimeError("Incomplete FFmpeg download.")
+
+
 def download_ffmpeg(progress_cb=None) -> str:
     if os.name != "nt":
         raise RuntimeError("Automatic FFmpeg installation is available on Windows only.")
     target = _install_dir()
     target.mkdir(parents=True, exist_ok=True)
+    errors = []
     with tempfile.TemporaryDirectory(dir=target) as folder:
         staging = Path(folder)
         archive = staging / "ffmpeg.zip"
-        req = urllib.request.Request(FFMPEG_URL, headers={"User-Agent": "BiliDL/1.1"})
-        with urllib.request.urlopen(req, timeout=30) as resp, archive.open("wb") as f:
-            total = int(resp.headers.get("Content-Length") or 0)
-            done = 0
-            while chunk := resp.read(1 << 20):
-                f.write(chunk)
-                done += len(chunk)
-                if progress_cb:
-                    progress_cb(done, total)
-            if total and done != total:
-                raise RuntimeError("Incomplete FFmpeg download.")
-        _extract_binaries(archive, staging)
-        for name in ("ffprobe.exe", "ffmpeg.exe"):
-            os.replace(staging / name, target / name)
-    return str(target / "ffmpeg.exe")
+        for url in FFMPEG_URLS:
+            for _attempt in range(2):
+                try:
+                    _download_archive(url, archive, progress_cb)
+                    _extract_binaries(archive, staging)
+                    for name in ("ffprobe.exe", "ffmpeg.exe"):
+                        os.replace(staging / name, target / name)
+                    return str(target / "ffmpeg.exe")
+                except Exception as exc:
+                    errors.append(f"{url.split('/')[2]}: {exc}")
+                    archive.unlink(missing_ok=True)
+    raise RuntimeError(
+        "Could not download FFmpeg from any mirror: " + "; ".join(errors[-3:])
+    )

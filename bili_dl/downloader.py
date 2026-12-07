@@ -188,19 +188,32 @@ def _http_status_from_ffmpeg_code(code: int) -> Optional[int]:
 
 def _friendly_error(message: str) -> str:
     match = _FFMPEG_EXIT_RE.search(message)
-    if not match:
-        return message
-    code = int(match.group(1))
-    status = _http_status_from_ffmpeg_code(code)
-    if status:
-        hint = _FFMPEG_HTTP_HINTS.get(status, "the server rejected the download.")
-        return f"ffmpeg download failed: HTTP {status} from Bilibili's media server — {hint}"
-    code &= 0xFFFFFFFF
-    if code == 0xC0000005:
-        return "ffmpeg crashed (access violation, code 0xC0000005). Reinstall ffmpeg and retry."
-    if code == 0xC000013A:
-        return "ffmpeg was interrupted (code 0xC000013A)."
-    return f"ffmpeg failed with exit code {code} while downloading or merging."
+    if match:
+        code = int(match.group(1))
+        status = _http_status_from_ffmpeg_code(code)
+        if status:
+            hint = _FFMPEG_HTTP_HINTS.get(status, "the server rejected the download.")
+            return f"ffmpeg download failed: HTTP {status} from Bilibili's media server — {hint}"
+        code &= 0xFFFFFFFF
+        if code == 0xC0000005:
+            return "ffmpeg crashed (access violation, code 0xC0000005). Reinstall ffmpeg and retry."
+        if code == 0xC000013A:
+            return "ffmpeg was interrupted (code 0xC000013A)."
+        return f"ffmpeg failed with exit code {code} while downloading or merging."
+    http = re.search(r"HTTP Error (\d{3})", message)
+    if http:
+        status = int(http.group(1))
+        hint = _FFMPEG_HTTP_HINTS.get(status)
+        if hint:
+            return f"Bilibili refused the download (HTTP {status}) — {hint}"
+    return message
+
+
+def _looks_forbidden(message: str) -> bool:
+    match = _FFMPEG_EXIT_RE.search(message)
+    if match and _http_status_from_ffmpeg_code(int(match.group(1))) == 403:
+        return True
+    return "HTTP Error 403" in message or "HTTP 403" in message
 
 
 # Bilibili's anti-bot returns HTML/412 to bare requests. Visiting the
@@ -211,14 +224,14 @@ _COOKIE_LOCK = threading.Lock()
 _COOKIE_TTL = 12 * 3600  # refresh every 12h
 
 
-def _ensure_cookies(log_cb: Optional[LogCb] = None) -> Optional[str]:
+def _ensure_cookies(log_cb: Optional[LogCb] = None, force: bool = False) -> Optional[str]:
     with _COOKIE_LOCK:
-        return _refresh_cookies(log_cb)
+        return _refresh_cookies(log_cb, force)
 
-def _refresh_cookies(log_cb: Optional[LogCb] = None) -> Optional[str]:
+def _refresh_cookies(log_cb: Optional[LogCb] = None, force: bool = False) -> Optional[str]:
     """Return a Netscape cookie file with fresh bilibili.com cookies."""
     warn = log_cb or (lambda _msg: None)
-    if os.path.exists(_COOKIE_FILE) and (
+    if not force and os.path.exists(_COOKIE_FILE) and (
         time.time() - os.path.getmtime(_COOKIE_FILE) < _COOKIE_TTL
     ):
         return _COOKIE_FILE
@@ -447,23 +460,42 @@ def download(
         url = normalize_url(url)
         ffmpeg_loc = ffmpeg_loc or ffmpeg_dir_for_ytdlp()
         opts = _ydl_opts(mode, out_dir, progress_cb, ffmpeg_loc, cancel_event, log_cb)
+        info = None
         try:
             info = _extract(opts, url, ffmpeg_loc, cancel_event)
         except Exception as exc:
-            # ffmpeg is the preferred downloader because Bilibili's CDN
-            # rejects yt-dlp's HTTP client; still, retry natively so the
-            # user gets yt-dlp's own error/headers when ffmpeg fails.
-            if (cancel_event is not None and cancel_event.is_set()) or \
-                    not opts.get("external_downloader") or \
-                    not _FFMPEG_EXIT_RE.search(str(exc)):
+            if cancel_event is not None and cancel_event.is_set():
                 raise
+            error = str(exc)
+            if opts.get("external_downloader") and _FFMPEG_EXIT_RE.search(error):
+                # ffmpeg is preferred because Bilibili's CDN rejects yt-dlp's
+                # HTTP client; still, retry natively so the user gets
+                # yt-dlp's own error when ffmpeg fails.
+                if log_cb:
+                    log_cb(f"[warn] {_friendly_error(error)}")
+                    log_cb("[warn] ffmpeg could not download the stream; "
+                           "retrying with yt-dlp's built-in downloader")
+                native_opts = {k: v for k, v in opts.items()
+                               if k not in ("external_downloader", "external_downloader_args")}
+                try:
+                    info = _extract(native_opts, url, ffmpeg_loc, cancel_event)
+                except Exception as native_exc:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise
+                    if not (_looks_forbidden(error) or _looks_forbidden(str(native_exc))):
+                        raise
+            elif not _looks_forbidden(error):
+                raise
+        if info is None:
+            # Both engines were refused by the CDN: the signed media URLs or
+            # the anonymous session may have expired. Refresh once.
             if log_cb:
-                log_cb(f"[warn] {_friendly_error(str(exc))}")
-                log_cb("[warn] ffmpeg could not download the stream; "
-                       "retrying with yt-dlp's built-in downloader")
-            opts = {k: v for k, v in opts.items()
-                    if k not in ("external_downloader", "external_downloader_args")}
-            info = _extract(opts, url, ffmpeg_loc, cancel_event)
+                log_cb("[warn] Bilibili refused the download (HTTP 403); "
+                       "refreshing the anonymous session and retrying once")
+            _ensure_cookies(log_cb, force=True)
+            fresh_opts = _ydl_opts(mode, out_dir, progress_cb, ffmpeg_loc,
+                                   cancel_event, log_cb)
+            info = _extract(fresh_opts, url, ffmpeg_loc, cancel_event)
         if cancel_event is not None and cancel_event.is_set():
             raise DownloadCancelled()
         if not isinstance(info, dict):
