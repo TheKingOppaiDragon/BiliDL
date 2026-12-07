@@ -40,6 +40,7 @@ class DownloadJob:
     subtitles: bool
     embed: bool
     whisper_model: str
+    translator: str
 
 
 class App(ctk.CTk):
@@ -133,14 +134,28 @@ class App(ctk.CTk):
         return os.path.join(base, "BiliDL", "settings.json")
 
     def _load_settings(self) -> dict:
+        settings = {
+            "show_welcome": True,
+            "translator": "google",
+            "deepl_key": "",
+            "microsoft_key": "",
+            "microsoft_region": "",
+        }
         try:
             with open(self._settings_path(), "r", encoding="utf-8") as f:
                 saved = json.load(f)
-            if isinstance(saved, dict) and isinstance(saved.get("show_welcome"), bool):
-                return {"show_welcome": saved["show_welcome"]}
         except (OSError, ValueError):
-            pass
-        return {"show_welcome": True}
+            return settings
+        if not isinstance(saved, dict):
+            return settings
+        if isinstance(saved.get("show_welcome"), bool):
+            settings["show_welcome"] = saved["show_welcome"]
+        if saved.get("translator") in subs_mod.TRANSLATORS:
+            settings["translator"] = saved["translator"]
+        for key in ("deepl_key", "microsoft_key", "microsoft_region"):
+            if isinstance(saved.get(key), str):
+                settings[key] = saved[key].strip()
+        return settings
 
     def _save_settings(self):
         path = self._settings_path()
@@ -150,6 +165,25 @@ class App(ctk.CTk):
                 json.dump(self._settings, f, indent=2)
         except OSError as exc:
             messagebox.showwarning("BiliDL Settings", f"Could not save settings: {exc}")
+
+    def _set_translator(self, engine: str):
+        if engine not in subs_mod.TRANSLATORS:
+            engine = "google"
+        self._settings["translator"] = engine
+        self._save_settings()
+        self.translator_var.set(subs_mod.TRANSLATORS[engine])
+
+    def _on_translator_pick(self, label: str):
+        engine = next((k for k, v in subs_mod.TRANSLATORS.items() if v == label), "google")
+        self._set_translator(engine)
+
+    def _translation_credentials(self, engine: str):
+        if engine == "deepl":
+            return self._settings.get("deepl_key") or None, None
+        if engine == "microsoft":
+            return (self._settings.get("microsoft_key") or None,
+                    self._settings.get("microsoft_region") or None)
+        return None, None
 
     def _maybe_show_welcome(self):
         if self._settings.get("show_welcome", True):
@@ -164,8 +198,8 @@ class App(ctk.CTk):
         dialog = ctk.CTkToplevel(self)
         self._welcome_window = dialog
         dialog.title("Welcome to BiliDL")
-        dialog.geometry("600x590")
-        dialog.minsize(560, 540)
+        dialog.geometry("620x640")
+        dialog.minsize(560, 580)
         dialog.transient(self)
         dialog.grab_set()
         ctk.CTkLabel(
@@ -179,7 +213,7 @@ class App(ctk.CTk):
         guide = (
             "1. Paste a Bilibili video or playlist URL, then click Check.\n\n"
             "2. Choose Video, Audio, or Playlist and click Download. Playlist downloads save each video separately.\n\n"
-            "3. For individual videos, enable English subtitles. If no subtitle track is available, BiliDL can transcribe with Whisper and translate the result.\n\n"
+            "3. For individual videos, enable English subtitles. BiliDL uses Bilibili's own Chinese subtitle track when one exists; otherwise Whisper transcribes the audio locally. Pick the translator under the subtitle options: Google and MyMemory need no key; DeepL and Microsoft need a free API key entered in Settings.\n\n"
             "4. Use Play in browser to view a checked playlist in the external player without downloading it. Bilibili access restrictions still apply.\n\n"
             "5. Stop cancels the active download or merge. Completed files are kept; an unfinished partial file may remain.\n\n"
             "6. Open output folder shows saved files. Playlist downloads also create an M3U8 playlist for VLC.\n\n"
@@ -217,7 +251,7 @@ class App(ctk.CTk):
         dialog = ctk.CTkToplevel(self)
         self._settings_window = dialog
         dialog.title("BiliDL Settings")
-        dialog.geometry("420x220")
+        dialog.geometry("520x610")
         dialog.resizable(False, False)
         dialog.transient(self)
         dialog.grab_set()
@@ -229,13 +263,60 @@ class App(ctk.CTk):
             dialog, text="Show the welcome tutorial at startup", variable=show_welcome,
             font=("Segoe UI", 11), text_color=TEXT, fg_color=ACCENT,
             hover_color="#ff8fb3",
-        ).pack(anchor="w", padx=24, pady=(0, 14))
+        ).pack(anchor="w", padx=24, pady=(0, 12))
+
+        ctk.CTkLabel(
+            dialog, text="Subtitle translator", font=("Segoe UI", 12, "bold"),
+            text_color=TEXT,
+        ).pack(anchor="w", padx=24, pady=(4, 4))
+        translator_var = tk.StringVar(
+            value=subs_mod.TRANSLATORS[self._settings["translator"]]
+        )
+        ctk.CTkOptionMenu(
+            dialog, values=list(subs_mod.TRANSLATORS.values()),
+            variable=translator_var, width=220, height=30,
+            fg_color="#0d0f13", button_color="#2a2e37",
+            button_hover_color="#343945", text_color=TEXT,
+        ).pack(anchor="w", padx=24)
+
+        def key_field(label: str, key: str, masked: bool = True) -> tk.StringVar:
+            ctk.CTkLabel(
+                dialog, text=label, font=("Segoe UI", 11), text_color=MUTED,
+                anchor="w",
+            ).pack(fill="x", padx=24, pady=(10, 2))
+            var = tk.StringVar(value=self._settings.get(key, ""))
+            ctk.CTkEntry(
+                dialog, textvariable=var, height=32, fg_color="#0d0f13",
+                border_color="#2a2e37", text_color=TEXT,
+                show="*" if masked else "",
+            ).pack(fill="x", padx=24)
+            return var
+
+        deepl_var = key_field("DeepL free API key", "deepl_key")
+        microsoft_var = key_field("Microsoft Translator API key (free tier)", "microsoft_key")
+        region_var = key_field("Microsoft region (e.g. eastus2; leave empty if unsure)",
+                               "microsoft_region", masked=False)
+        ctk.CTkLabel(
+            dialog,
+            text=("Keys are stored only on this PC in settings.json. Get a free DeepL key at "
+                  "deepl.com/pro-api, and a free Microsoft key from an Azure Translator resource."),
+            font=("Segoe UI", 10), text_color=MUTED, anchor="w", justify="left",
+            wraplength=460,
+        ).pack(fill="x", padx=24, pady=(14, 0))
+
         buttons = ctk.CTkFrame(dialog, fg_color="transparent")
-        buttons.pack(fill="x", padx=24, pady=(8, 20))
+        buttons.pack(fill="x", padx=24, pady=(16, 20))
 
         def close(open_tutorial=False):
             self._settings["show_welcome"] = show_welcome.get()
-            self._save_settings()
+            self._settings["deepl_key"] = deepl_var.get().strip()
+            self._settings["microsoft_key"] = microsoft_var.get().strip()
+            self._settings["microsoft_region"] = region_var.get().strip()
+            engine = next(
+                (k for k, v in subs_mod.TRANSLATORS.items() if v == translator_var.get()),
+                "google",
+            )
+            self._set_translator(engine)
             self._settings_window = None
             dialog.destroy()
             if open_tutorial:
@@ -367,6 +448,20 @@ class App(ctk.CTk):
         )
         self.whisper_menu.pack(side="left", padx=8)
 
+        ctk.CTkLabel(whisper_row, text="Translator:", font=("Segoe UI", 11),
+                     text_color=MUTED).pack(side="left", padx=(24, 0))
+        self.translator_var = tk.StringVar(
+            value=subs_mod.TRANSLATORS[self._settings["translator"]]
+        )
+        self.translator_menu = ctk.CTkOptionMenu(
+            whisper_row, values=list(subs_mod.TRANSLATORS.values()),
+            variable=self.translator_var, width=170, height=28,
+            fg_color="#0d0f13", button_color="#2a2e37",
+            button_hover_color="#343945", text_color=TEXT,
+            command=self._on_translator_pick,
+        )
+        self.translator_menu.pack(side="left", padx=8)
+
         # output + ffmpeg card
         low = ctk.CTkFrame(self, fg_color=CARD, corner_radius=14)
         low.pack(fill="x", padx=24, pady=8)
@@ -445,6 +540,7 @@ class App(ctk.CTk):
         self.subs_check.configure(state="normal" if enabled else "disabled")
         self.embed_check.configure(state="normal" if subs and self.mode_var.get() == "video" else "disabled")
         self.whisper_menu.configure(state="normal" if subs else "disabled")
+        self.translator_menu.configure(state="normal" if subs else "disabled")
 
     # ------------------------------------------------------------ helpers
 
@@ -605,8 +701,22 @@ class App(ctk.CTk):
         if mode == "audio" and not ffmpeg_mod.find_ffmpeg():
             messagebox.showwarning("BiliDL", "MP3 extraction requires ffmpeg. Install it first.")
             return
+        engine = next(
+            (k for k, v in subs_mod.TRANSLATORS.items()
+             if v == self.translator_var.get()),
+            "google",
+        )
+        if mode != "playlist" and self.subs_var.get() and engine in ("deepl", "microsoft"):
+            key, _ = self._translation_credentials(engine)
+            if not key:
+                messagebox.showwarning(
+                    "BiliDL",
+                    f"{subs_mod.TRANSLATORS[engine]} needs a free API key. "
+                    "Add it in Settings, or pick Google/MyMemory.",
+                )
+                return
         job = DownloadJob(url, mode, self.output_dir, self.subs_var.get(),
-                          self.embed_var.get(), self.whisper_var.get())
+                          self.embed_var.get(), self.whisper_var.get(), engine)
         self.ff_btn.configure(state="disabled")
         self._cancel_event.clear()
         self._busy = True
@@ -729,13 +839,28 @@ class App(ctk.CTk):
             if not cues:
                 raise RuntimeError("no speech/subtitles detected")
 
-            self.q.put(("status", "Translating to English..."))
+            translator_name = subs_mod.TRANSLATORS.get(job.translator, job.translator)
+            api_key, region = self._translation_credentials(job.translator)
+            self.q.put(("log", f"[subs] translator: {translator_name}"))
+            self.q.put(("status", f"Translating with {translator_name}..."))
             source_lang = "zh-CN" if lang in ("zh", "") else lang
-            cues = subs_mod.translate_cues(
-                cues, source=source_lang, target="en",
-                progress_cb=lambda d, t: (check_cancelled(), self.q.put((
-                    "status", f"Translating... {d}/{t}"))),
-            )
+            translate_progress = lambda d, t: (check_cancelled(), self.q.put((
+                "status", f"Translating... {d}/{t}")))
+            try:
+                cues = subs_mod.translate_cues(
+                    cues, source=source_lang, target="en",
+                    progress_cb=translate_progress,
+                    engine=job.translator, api_key=api_key, region=region,
+                )
+            except Exception as exc:
+                if job.translator != "google" or self._cancel_event.is_set():
+                    raise
+                self.q.put(("log", f"[subs] Google failed: {exc}"))
+                self.q.put(("log", "[subs] retrying with MyMemory"))
+                cues = subs_mod.translate_cues(
+                    cues, source=source_lang, target="en",
+                    progress_cb=translate_progress, engine="mymemory",
+                )
             check_cancelled()
 
             # write sidecar files next to the video

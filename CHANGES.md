@@ -1,5 +1,9 @@
-# Unreleased
+# 1.1.4
 
+- Added a translator picker for subtitles: Google (default) and MyMemory need no key; DeepL Free and Microsoft Translator use free API keys entered in Settings. Translation still runs after the media download, so it does not slow the transfer.
+- Google Translate rate limits (HTTP 429) no longer fail the job: per-line requests are paced, 429s back off and retry, and if Google stays blocked BiliDL falls back to MyMemory automatically.
+- Added the DeepL/Microsoft key and region fields to Settings; keys and the chosen translator are stored locally in `settings.json`.
+- Updated the in-app tutorial and README with the translator options and API-key setup.
 - Restored the delayed icon application removed during the startup cleanup: the taskbar and titlebar icons show BiliDL again in the portable build. The Windows AppUserModelID is now unique to BiliDL.
 - FFmpeg install now retries and falls back to the BtbN GitHub mirror when gyan.dev drops the connection (WinError 10054).
 - When Bilibili's media CDN answers HTTP 403 from both downloaders, BiliDL refreshes the anonymous session cookies and retries once; native "HTTP Error 403" messages get the same plain-language explanation as ffmpeg's.

@@ -5,7 +5,8 @@ Flow:
    (AI-generated Chinese subs or CC tracks).
 2. If none exist (or user asked for it), transcribe the audio locally
    with faster-whisper.
-3. Translate Chinese -> English (Google Translate via deep-translator).
+3. Translate Chinese -> English (Google, MyMemory, DeepL or Microsoft
+   via deep-translator).
 4. Write .srt / .ass files and optionally embed them with ffmpeg.
 """
 from __future__ import annotations
@@ -14,6 +15,7 @@ import json
 import math
 import subprocess
 import tempfile
+import time
 import os
 import re
 import urllib.parse
@@ -224,48 +226,159 @@ def _ass_ts(seconds: float) -> str:
 
 # ---------------------------------------------------------------- translate
 
+TRANSLATORS = {
+    "google": "Google (free)",
+    "mymemory": "MyMemory (free)",
+    "deepl": "DeepL (API key)",
+    "microsoft": "Microsoft (API key)",
+}
+
+
+def _engine_languages(engine: str, source: str, target: str) -> tuple[str, str]:
+    """Map zh/en codes to what each translator expects."""
+    if engine == "mymemory":
+        src = "zh-CN" if source.lower().startswith("zh") else source
+        return (src, "en-GB" if target.lower().startswith("en") else target)
+    if engine == "deepl":
+        return ("zh" if source.lower().startswith("zh") else source,
+                "en" if target.lower().startswith("en") else target)
+    if engine == "microsoft":
+        return ("zh-hans" if source.lower().startswith("zh") else source, "en")
+    return (source, target)
+
+
+def make_translator(
+    engine: str,
+    source: str = "zh-CN",
+    target: str = "en",
+    api_key: Optional[str] = None,
+    region: Optional[str] = None,
+):
+    """Build a deep-translator engine; raises RuntimeError with a friendly message."""
+    engine = (engine or "google").lower()
+    if engine == "google":
+        from deep_translator import GoogleTranslator
+        try:
+            return GoogleTranslator(source=source, target=target)
+        except Exception:
+            return GoogleTranslator(source="auto", target=target)
+    src, tgt = _engine_languages(engine, source, target)
+    try:
+        if engine == "mymemory":
+            from deep_translator import MyMemoryTranslator
+            return MyMemoryTranslator(source=src, target=tgt)
+        if engine == "deepl":
+            if not api_key:
+                raise RuntimeError("DeepL needs a free API key — add it in Settings.")
+            from deep_translator import DeeplTranslator
+            return DeeplTranslator(source=src, target=tgt, api_key=api_key, use_free_api=True)
+        if engine == "microsoft":
+            if not api_key:
+                raise RuntimeError("Microsoft Translator needs a free API key — add it in Settings.")
+            from deep_translator import MicrosoftTranslator
+            return MicrosoftTranslator(source=src, target=tgt, api_key=api_key, region=region or None)
+    except RuntimeError:
+        raise
+    except Exception as exc:
+        raise RuntimeError(f"{TRANSLATORS.get(engine, engine)} is unavailable: {exc}") from exc
+    raise RuntimeError(f"Unknown translator: {engine}")
+
+
+def _group_cues(cues: list[Cue], max_chars: int, max_items: int = 25) -> list[list[Cue]]:
+    """Pack cues into numbered batches without exceeding a translator's size limit."""
+    groups: list[list[Cue]] = []
+    current: list[Cue] = []
+    size = 0
+    for cue in cues:
+        step = len(cue.text) + len(str(len(current) + 1)) + 2
+        if current and (size + step > max_chars or len(current) >= max_items):
+            groups.append(current)
+            current, size = [], 0
+            step = len(cue.text) + 3
+        current.append(cue)
+        size += step
+    if current:
+        groups.append(current)
+    return groups
+
+
 def translate_cues(
     cues: list[Cue],
     source: str = "zh-CN",
     target: str = "en",
     progress_cb: Optional[Callable[[int, int], None]] = None,
+    engine: str = "google",
+    api_key: Optional[str] = None,
+    region: Optional[str] = None,
 ) -> list[Cue]:
     """Translate cue texts. Batches cues to reduce API calls."""
     if source.lower().split("-")[0] == target.lower().split("-")[0]:
         return cues
-    from deep_translator import GoogleTranslator
+    translator = make_translator(engine, source, target, api_key, region)
+    name = TRANSLATORS.get(engine, engine)
+    max_chars = 450 if engine == "mymemory" else 4500
+    # Google's unofficial endpoint allows ~5 requests/second; pace per-line
+    # fallbacks so a large batch cannot trigger HTTP 429.
+    pause = {"google": 0.3, "mymemory": 0.1}.get(engine, 0)
     try:
-        translator = GoogleTranslator(source=source, target=target)
+        from deep_translator.exceptions import TooManyRequests as _RateLimited
     except Exception:
-        translator = GoogleTranslator(source="auto", target=target)
-    out: list[Cue] = []
-    batch_size = 25
-    total = len(cues)
+        _RateLimited = ()
 
-    for i in range(0, total, batch_size):
-        batch = cues[i : i + batch_size]
+    def call(text: str) -> str:
+        delay = 2.0
+        for attempt in range(3):
+            try:
+                return translator.translate(text)
+            except _RateLimited:
+                if attempt == 2:
+                    raise RuntimeError(
+                        f"{name} rate limit reached (HTTP 429). "
+                        "Wait a minute or choose another translator."
+                    )
+                time.sleep(delay)
+                delay = min(delay * 2, 8)
+        raise RuntimeError(f"{name} did not return a translation.")
+
+    out: list[Cue] = []
+    total = len(cues)
+    seen = 0
+
+    for batch in _group_cues(cues, max_chars):
         texts = [c.text for c in batch]
         # numbered batch keeps line alignment
         numbered = "\n".join(f"{j + 1}. {t}" for j, t in enumerate(texts))
+        parts = None
         try:
-            translated = translator.translate(numbered)
-            parts = _split_numbered(translated, len(texts))
+            parts = _split_numbered(call(numbered), len(texts))
+        except RuntimeError:
+            raise
         except Exception:
             parts = None
 
         if parts is None or len(parts) != len(texts):
-            # per-line fallback
+            # per-line fallback, paced to stay under the request limit
             parts = []
-            for t in texts:
-                translated_line = translator.translate(t)
-                if not translated_line:
+            for idx, t in enumerate(texts):
+                try:
+                    line = call(t)
+                except RuntimeError:
+                    raise
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"Translation with {name} failed: {exc}"
+                    ) from exc
+                if not line:
                     raise RuntimeError("Translation returned an empty subtitle.")
-                parts.append(translated_line)
+                parts.append(line)
+                if pause and idx < len(texts) - 1:
+                    time.sleep(pause)
 
         for c, t in zip(batch, parts):
             out.append(Cue(c.start, c.end, t))
+        seen += len(batch)
         if progress_cb:
-            progress_cb(min(i + batch_size, total), total)
+            progress_cb(seen, total)
     return out
 
 

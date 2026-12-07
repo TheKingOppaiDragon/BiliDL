@@ -172,6 +172,54 @@ class CoreTests(unittest.TestCase):
         cues = [s.Cue(0, 1, 'Hello')]
         self.assertEqual(s.translate_cues(cues, 'en'), cues)
 
+    def test_translator_engine_languages(self):
+        self.assertEqual(s._engine_languages('deepl', 'zh-CN', 'en'), ('zh', 'en'))
+        self.assertEqual(s._engine_languages('microsoft', 'zh-CN', 'en'), ('zh-hans', 'en'))
+        self.assertEqual(s._engine_languages('mymemory', 'zh-CN', 'en'), ('zh-CN', 'en-GB'))
+        self.assertEqual(s._engine_languages('google', 'zh-CN', 'en'), ('zh-CN', 'en'))
+        self.assertEqual(s._engine_languages('deepl', 'ja', 'en'), ('ja', 'en'))
+
+    def test_deepl_requires_key(self):
+        with self.assertRaises(RuntimeError) as ctx:
+            s.make_translator('deepl', 'zh-CN', 'en', api_key=None)
+        self.assertIn('API key', str(ctx.exception))
+        with self.assertRaises(RuntimeError):
+            s.make_translator('microsoft', 'zh-CN', 'en', api_key='')
+
+    def test_google_translator_factory(self):
+        try:
+            import deep_translator  # noqa: F401
+        except ImportError:
+            self.skipTest('deep_translator unavailable')
+        tr = s.make_translator('google', 'zh-CN', 'en')
+        self.assertEqual((tr.source, tr.target), ('zh-CN', 'en'))
+
+    def test_translate_paces_and_falls_back(self):
+        class Fake:
+            def __init__(self):
+                self.calls = 0
+
+            def translate(self, text):
+                self.calls += 1
+                if "\n" in text:
+                    raise ValueError("alignment lost")
+                return f"EN {text}"
+
+        fake = Fake()
+        cues = [s.Cue(0, 1, '甲'), s.Cue(1, 2, '乙'), s.Cue(2, 3, '丙')]
+        sleeps = []
+        with patch.object(s, 'make_translator', return_value=fake), \
+             patch.object(s.time, 'sleep', side_effect=sleeps.append):
+            out = s.translate_cues(cues, 'zh-CN', 'en', engine='google')
+        self.assertEqual([c.text for c in out], ['EN 甲', 'EN 乙', 'EN 丙'])
+        self.assertEqual(fake.calls, 4)  # 1 numbered batch + 3 per line
+        self.assertEqual(sleeps, [0.3, 0.3])
+
+    def test_group_cues_char_limit(self):
+        cues = [s.Cue(0, 1, 'a' * 300), s.Cue(1, 2, 'b' * 300), s.Cue(2, 3, 'c' * 50)]
+        groups = s._group_cues(cues, 450)
+        self.assertEqual([[c.text[0] for c in g] for g in groups], [['a'], ['b', 'c']])
+
     def test_safe_ffmpeg_archive(self):
         with tempfile.TemporaryDirectory() as td:
             archive = Path(td, 'test.zip')
