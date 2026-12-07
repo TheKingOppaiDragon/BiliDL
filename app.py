@@ -67,7 +67,11 @@ class App(ctk.CTk):
 
         self._build_ui()
 
+        # The Win32 titlebar handle is only final after the window maps, so
+        # apply the icon once now and again shortly after (as before).
         self._set_icon()
+        self.after(150, self._set_icon)
+        self.after(900, self._set_icon)
 
         self._refresh_ffmpeg_status()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -91,7 +95,7 @@ class App(ctk.CTk):
             if os.name == "nt":
                 import ctypes
                 try:
-                    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("BiliDL.Downloader")
+                    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("TheKingOppaiDragon.BiliDL")
                 except:
                     pass
                 

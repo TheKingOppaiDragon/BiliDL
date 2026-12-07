@@ -1,5 +1,6 @@
 # Unreleased
 
+- Restored the delayed icon application removed during the startup cleanup: the taskbar and titlebar icons show BiliDL again in the portable build. The Windows AppUserModelID is now unique to BiliDL.
 - FFmpeg install now retries and falls back to the BtbN GitHub mirror when gyan.dev drops the connection (WinError 10054).
 - When Bilibili's media CDN answers HTTP 403 from both downloaders, BiliDL refreshes the anonymous session cookies and retries once; native "HTTP Error 403" messages get the same plain-language explanation as ffmpeg's.
 - Switched the Windows build to a portable folder (`dist\BiliDL\BiliDL.exe`) packed as `dist\BiliDL-portable.zip`: startup is no longer dominated by unpacking a 115 MB single-file exe on every launch.
